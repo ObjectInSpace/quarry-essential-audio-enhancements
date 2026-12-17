@@ -41,7 +41,7 @@ With this mod:
   for headphone panning or mono.
 
 It also offers **positional dialogue** (each voice comes from its character,
-as seen from the camera, and gets quieter and more muffled with distance),
+as seen from the camera, and gets gradually quieter with distance),
 mono output and a choice of output device, and it works alongside other mods,
 including UE4SS-based ones.
 
@@ -88,7 +88,10 @@ There are five settings.
   spatial format — Dolby Atmos for Headphones, Dolby Atmos for home theater,
   Windows Sonic, DTS — because Windows, not the game, turns the sound into
   what your headphones or receiver needs. Falls back to what `auto` would
-  choose if spatial sound is off. Measured drawbacks: positioned sounds in
+  choose if spatial sound is off. Only your character's footsteps and
+  clothing are placed as separate sounds; everything else,
+  voices included, goes into the 7.1.4 mix. Measured drawbacks, before this
+  routing: positioned sounds in
   stereo and 3-channel layouts skip the game's compressor and limiter (Dolby
   documents that positioned sounds bypass the master's processing), so the
   loudest scene comes out about 9 dB hotter; only mono positioned sounds are
@@ -149,9 +152,9 @@ a moment before it switches.
 - `game` — dialogue as the game has it: wide and central, and only a little
   quieter far away.
 - `positional` — each voice comes from its character, as seen from the
-  camera, so a character on the left of the shot is heard on the left. Voices
-  also get quieter and more muffled the further the camera is from the
-  speaker. The game's dialogue mostly plays in scenes where it controls the
+  camera, so a character on the left of the shot is heard on the left, from
+  a single point rather than spread wide. Voices also get gradually quieter
+  the further the camera is from the speaker. The game's dialogue mostly plays in scenes where it controls the
   camera, and its cuts often jump to the other side of a conversation, so a
   voice changes sides when the shot does. The game's reverb is left as it
   is, so a distant voice also sounds more reverberant. Phone calls and other
@@ -161,17 +164,18 @@ With `positional`, ten more settings shape the sound; the file explains each
 one, and distances are in metres:
 
 - `DialogueSpreadNear`, `DialogueSpreadFar`, `DialogueSpreadFarAt` — how wide
-  a voice sounds, from 0 (a single point) to 100 (all around you): 30 right
-  next to the speaker, narrowing to 5 from 3 metres on. The game uses 75
-  close up, rising to 100.
+  a voice sounds, from 0 (a single point) to 100 (all around you): 0, a
+  single point, at any distance. The game uses 75 close up, rising to 100.
 - `DialogueFalloffStart`, `DialogueFalloffPerDoubling`, `DialogueFalloffMax` —
-  volume: no change within 2 metres, then 6 dB quieter each time the distance
-  doubles, never more than 12 dB quieter.
+  volume: no change within 1 metre, then 2 dB quieter each time the distance
+  doubles (about 10 dB quieter at 30 metres), never more than 14 dB quieter.
 - `DialogueMuffleStart`, `DialogueMuffleFullAt`, `DialogueMuffleMax` —
-  muffling, from 0 (none) to 100 (most): none within 2 metres, rising to 35
-  at 20 metres. The game's own muffled voices use 35.
-- `DialogueMaxDistance` — where all three stop changing: 20 metres, as in the
-  game's own settings.
+  muffling, from 0 (none) to 100 (most): none by default. Set
+  `DialogueMuffleMax` to have voices muffled from `DialogueMuffleStart`
+  (2 metres), rising to that amount at `DialogueMuffleFullAt` (20 metres).
+  The game's own muffled voices use 35.
+- `DialogueMaxDistance` — where all three stop changing: 100 metres. The
+  game's own settings stop at 20.
 
 ## Loudness with spatial sound
 
@@ -313,6 +317,43 @@ For modders and the curious.
   compressor and limiter on or off, mono ones are compressed but not
   limited. Fixing the master bus to 7.1.4 with `SetBusConfig` was tried and
   did not fold the objects back into one mix.
+- **Spatial routing.** Once Wwise mixes 7.1.4, the mod calls Wwise's
+  exported `SetBusConfig` with the layout "same as main mix" on the 16 buses
+  that branch off the path from the Master Audio Bus to the bus of the
+  player's footsteps and cloth, every 2 s for the first minute. That bus and
+  the buses on its path keep the master's objects. The voice group, monsters
+  included, is set at its top bus. The reference was Until Dawn (2024), also
+  built on Wwise, whose banks keep objects for the player's own body sounds
+  (footsteps, clothing, breathing) and close-up inspection sounds, and send
+  every other bus, dialogue included, to the main mix. The Quarry has no
+  buses for breathing or inspection sounds, and its monsters share the voice
+  group's 3-channel bus, so only footsteps and cloth stay objects here.
+  Measured in the game, each of those buses then reaches the master as
+  a 7.1.4 stream of its own, combined only at the audio device, and passes
+  the master's compressor and limiter untouched (a scene effect at +5.5 dBFS
+  left the master at +5.5). Until Dawn limits on the audio device with
+  Mastering Suite, which The Quarry does not contain; instead the mod puts the
+  master's own Compressor and Peak Limiter onto each of the 16 buses, after
+  any effect of their own (`SetBusEffect`, slots 2 and 3, free on all of
+  them). In the game each bus reached the master only after its bus volume
+  and its parents', which Wwise applies after a bus's effects, so both
+  thresholds are moved by that gain: on the scene-effects bus and the three
+  buses under the footstep parent (+6 dB after them) the compressor sits at
+  −26 dB and the limiter at −7 dB, on the voice group (−1 dB) at −19 and
+  0 dB, elsewhere at the master's −20 and −1 dB. The ratio, attack, release
+  and lookahead stay the game's. These four settings are added to the
+  game's `Init.bnk` as it loads, the same way as the dialogue bank: copies of
+  the master's two effects with new ids and changed thresholds, after
+  checking both originals byte for byte; anything else in the bank is left
+  as it is. Moving the +6 dB in front of the effects instead would have
+  changed the game's ducking: a meter inside the scene-effects bus drives it
+  and would read 6 dB hotter. Until Dawn's own per-bus compressors were
+  looked at and not used: most duck sound effects, ambience and music under
+  dialogue (The Quarry ducks with meters of its own), and the rest hold its
+  music stems. `Compression=off` leaves out the compressors and `Limiter=off` the
+  limiters. With `Meter=on` the summary gives the most readings and the most
+  channels outside the 7.1.4 mix in one audio frame: the number of objects
+  Windows has to place.
 - **Mono and device choice.** Windows refuses a one-channel output stream on
   most devices, so for mono the output itself stays as it is. Instead the mod
   calls Wwise's exported `ReplaceOutput` to rebuild the main output with a
@@ -350,7 +391,8 @@ For modders and the curious.
   reverb sends as they were. It then loads that copy with Wwise's
   `LoadBankMemoryCopy`. Nothing on disk changes. Each attenuation is
   matched to a fingerprint first, and anything unexpected falls back to the
-  game's own load. With `Dialogue=game`, nothing is hooked.
+  game's own load. With `Dialogue=game` the dialogue bank is passed through
+  untouched.
 - **Reading the result back.** The game exports Wwise's API by name; the mod
   calls `GetSpeakerConfiguration` to log what Wwise is actually mixing to,
   and `SetPanningRule` for the headphones option.
@@ -370,8 +412,12 @@ a one-byte difference), that only the game's own device-format reads are
 changed, a speaker layout set by hand (both accepted and refused by Windows),
 mono, headphone panning, the device choice (using another active output on
 the test machine, and a name that matches nothing), removing the master
-compressor, the volume cut, the level meter (with readings in the layout of
-Wwise's SDK, and a stop on data that does not match it), keeping the last
+compressor, the volume cut, the spatial routing (nothing before Wwise mixes
+7.1.4, then the 16 buses, never the footstep path, each with the master's
+compressor and limiter at thresholds moved by the gain after the bus, and the
+four settings added to `Init.bnk` only when it is the bank the mod knows), the level meter (with
+readings in the layout of Wwise's SDK, frames told apart, and a stop on data
+that does not match it), keeping the last
 session's logs, and positional dialogue: falling back to the game's own load when
 the dialogue file will not open or is not the version the mod knows, leaving
 other sound banks alone, and doing nothing at all with `Dialogue=game`.

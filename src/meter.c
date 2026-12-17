@@ -10,6 +10,12 @@
  * bus callback runs once for each 3D audio object (up to ~90 per frame), so
  * readings are kept apart by channel layout. Stereo and 3-channel objects
  * read the same with the compressor and limiter on or off: they skip them.
+ * The readings of one frame come in a burst on the audio thread, frames
+ * about 10 to 20 ms apart, so a pause of more than 3 ms starts a new frame.
+ * Per frame the meter counts the readings and the channels of every reading
+ * that is not 7.1.4 (12 channels, the main mix): those are what Windows has
+ * to place as objects of its own (Dolby Atmos for Headphones places 16,
+ * Windows Sonic 15).
  *
  * Every other audio bus of the game (bus_table.h, from Init.bnk) is metered
  * for peak only, so the log can say which bus a loud sound came through.
@@ -45,6 +51,7 @@ typedef struct {
     cfg_stats cfg[MAX_CFGS]; int ncfg;
     uint32_t readings;
     float mom;                                   /* loudest momentary K power, widest layout */
+    uint32_t frame_readings, frame_objch;        /* most in one frame */
     float bus[N_BUSES];                          /* peak per bus */
 } meter_win;
 
@@ -57,6 +64,9 @@ static struct {
     uint32_t widest;
     float tp_max;                                /* loudest master true peak, any layout */
     float kring[19]; int kpos, kfill;            /* ~400 ms of frames, widest layout only */
+    LONGLONG qpf, last_qpc;                      /* frame bursts */
+    uint32_t cur_readings, cur_objch;            /* the frame being read */
+    ULONGLONG objch_at;
     BOOL bus_checked, sub_checked;
     int subs_registered;
     char why[160];
@@ -148,6 +158,20 @@ static void cfg_add(meter_win *w, uint32_t cfg, float p, float t)
     if (t > 1.0f) s->over_0++;
 }
 
+/* The last frame's counts into this second and the session; under the lock. */
+static void frame_end(void)
+{
+    meter_win *w[2] = { &g_meter.win, &g_meter.all };
+    for (int i = 0; i < 2; i++) {
+        if (g_meter.cur_readings > w[i]->frame_readings) w[i]->frame_readings = g_meter.cur_readings;
+        if (g_meter.cur_objch > w[i]->frame_objch) {
+            w[i]->frame_objch = g_meter.cur_objch;
+            if (i == 1) g_meter.objch_at = GetTickCount64();
+        }
+    }
+    g_meter.cur_readings = g_meter.cur_objch = 0;
+}
+
 static void meter_bus_cb(ak_bus_meter_info *in)
 {
     if (g_meter.bad || !in) return;
@@ -166,6 +190,12 @@ static void meter_bus_cb(ak_bus_meter_info *in)
     const float *pk = m && nch ? ((pfn_mvec)m->vt[1])(m) : NULL, *tp = m && nch ? ((pfn_mvec)m->vt[2])(m) : NULL;
     if (pk && tp) {
         float p = vmax(pk, nch), t = vmax(tp, nch);
+        LARGE_INTEGER q;
+        QueryPerformanceCounter(&q);
+        if (g_meter.qpf && q.QuadPart - g_meter.last_qpc > g_meter.qpf * 3 / 1000) frame_end();
+        g_meter.last_qpc = q.QuadPart;
+        g_meter.cur_readings++;
+        if (nch != 12) g_meter.cur_objch += nch;
         g_meter.win.readings++;
         g_meter.all.readings++;
         cfg_add(&g_meter.win, in->cfg, p, t);
@@ -277,7 +307,7 @@ static void meter_write_summary(void)
 {
     AcquireSRWLockShared(&g_meter.lock);
     meter_win a = g_meter.all;
-    ULONGLONG tp_at = g_meter.tp_at, mom_at = g_meter.mom_at, bus_at[N_BUSES];
+    ULONGLONG tp_at = g_meter.tp_at, mom_at = g_meter.mom_at, objch_at = g_meter.objch_at, bus_at[N_BUSES];
     memcpy(bus_at, g_meter.bus_at, sizeof bus_at);
     ReleaseSRWLockShared(&g_meter.lock);
 
@@ -310,6 +340,10 @@ static void meter_write_summary(void)
         hms(mom_at, t1, sizeof t1);
         n += snprintf(buf + n, sizeof buf - n, "  loudest momentary loudness (widest layout) %+.1f LUFS, at %s.\r\n",
                       lufs(a.mom), t1);
+        hms(objch_at, t1, sizeof t1);
+        n += snprintf(buf + n, sizeof buf - n,
+            "  most in one frame: %u readings; %u channels outside the 7.1.4 mix (objects for Windows to place), at %s.\r\n",
+            a.frame_readings, a.frame_objch, t1);
     }
     int top[10], nt = top_buses(a.bus, top, 10);
     n += snprintf(buf + n, sizeof buf - n, "\r\nLOUDEST BUSES (sample peak; parent in brackets)\r\n");
@@ -362,7 +396,8 @@ static DWORD WINAPI meter_writer(void *arg)
                 n += snprintf(line + n, sizeof line - n, " %s %+.1f TP%s%s (%u)", d, mdb(w.cfg[i].tp),
                               w.cfg[i].at_ceiling ? " AT CEILING" : "", w.cfg[i].over_0 ? " OVER 0" : "", w.cfg[i].calls);
             }
-            n += snprintf(line + n, sizeof line - n, ", %+.1f LUFS", lufs(w.mom));
+            n += snprintf(line + n, sizeof line - n, ", %+.1f LUFS | per frame %u readings, %u object ch", lufs(w.mom),
+                          w.frame_readings, w.frame_objch);
             int top[3], nt = top_buses(w.bus, top, 3);
             n += snprintf(line + n, sizeof line - n, " | buses");
             for (int i = 0; i < nt; i++) {
@@ -396,6 +431,9 @@ static BOOL meter_try_register(void)
         return TRUE;
     }
     if (!g_meter.start) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        g_meter.qpf = f.QuadPart;
         g_meter.start = GetTickCount64();
         keep_previous(L"QuarryEssentialAudio_meter.log");
         keep_previous(L"QuarryEssentialAudio_meter_summary.txt");

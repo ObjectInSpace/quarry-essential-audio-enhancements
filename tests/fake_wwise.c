@@ -45,14 +45,31 @@ __attribute__((noinline)) int fw_GetPanningRule(int *out, uint64_t dev)
 
 /* SetBusEffect(AkUniqueID bus, AkUInt32 slot, AkUniqueID shareset). */
 int fw_setbusfx_calls;
-uint32_t fw_setbusfx_args[3];
+uint32_t fw_setbusfx_args[3], fw_setbusfx_log[256][3];   /* the last call; every call */
 
 __attribute__((noinline)) int fw_SetBusEffect(uint32_t bus, uint32_t slot, uint32_t shareset)
 {
+    if (fw_setbusfx_calls < 256) {
+        fw_setbusfx_log[fw_setbusfx_calls][0] = bus;
+        fw_setbusfx_log[fw_setbusfx_calls][1] = slot;
+        fw_setbusfx_log[fw_setbusfx_calls][2] = shareset;
+    }
     fw_setbusfx_calls++;
     fw_setbusfx_args[0] = bus;
     fw_setbusfx_args[1] = slot;
     fw_setbusfx_args[2] = shareset;
+    return 1;
+}
+
+/* SetBusConfig(AkUniqueID bus, AkChannelConfig by value): records every
+ * bus it was given and the last layout. */
+int fw_setbuscfg_calls;
+uint32_t fw_setbuscfg_buses[64], fw_setbuscfg_cfg;
+__attribute__((noinline)) int fw_SetBusConfig(uint32_t bus, uint32_t cfg)
+{
+    if (fw_setbuscfg_calls < 64) fw_setbuscfg_buses[fw_setbuscfg_calls] = bus;
+    fw_setbuscfg_calls++;
+    fw_setbuscfg_cfg = cfg;
     return 1;
 }
 
@@ -98,6 +115,7 @@ static uint32_t fw_hash(const char *s)
 }
 
 const unsigned char *fw_file_data;
+const wchar_t *fw_file_name = L"Speech.bnk";   /* the one file it serves */
 size_t fw_file_size;
 int fw_stream_fail, fw_open_calls, fw_open_lang_first = -1, fw_streams_open, fw_unaligned_reads;
 int fw_lbw_calls, fw_lba_calls, fw_lbcopy_calls;
@@ -132,7 +150,7 @@ static int fw_mgr_create_name(void *m, const wchar_t *name, fw_flags *fl, int mo
     (void)m; (void)sync;
     if (!fw_open_calls) fw_open_lang_first = fl ? fl->lang : -1;
     fw_open_calls++;
-    if (fw_stream_fail || mode != 0 || !fw_file_data || wcscmp(name, L"Speech.bnk")) return 2;
+    if (fw_stream_fail || mode != 0 || !fw_file_data || wcscmp(name, fw_file_name)) return 2;
     fw_stream *s = calloc(1, sizeof *s);
     s->vt = fw_stream_vt;
     fw_streams_open++;

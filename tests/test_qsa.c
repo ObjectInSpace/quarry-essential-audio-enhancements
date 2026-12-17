@@ -8,7 +8,17 @@
  *     layout51no    Output=5.1, refusal simulated: falls back, logged
  *     mono          Output=mono: the output is rebuilt with one channel
  *     headphones    spatial simulated off: stereo + headphone panning
- *     spatial       this exe is not The Quarry: the code patch is refused
+ *     spatial       this exe is not The Quarry: the code patch is refused;
+ *                   nothing routed until Wwise mixes 7.1.4, then the 16 buses
+ *                   off the footstep path set to the main mix, again later,
+ *                   never the footstep bus or the buses on its path; each
+ *                   of them given the master's compressor (slot 2) and
+ *                   limiter (slot 3); Init.bnk loaded with four settings
+ *                   added (the master's, thresholds moved), a bank that
+ *                   differs left to the game, and the +6 dB and -1 dB buses
+ *                   given the moved thresholds; and, when QSA_INIT_BNK names
+ *                   the game's Init.bnk, the changed copy written to
+ *                   build\init_patched.bnk
  *     device        Device=<another active output>: detection, widening and
  *                   the rebuilt output all use that device
  *     nodevice      Device=<no match>: devices listed, default kept
@@ -57,9 +67,12 @@ static const layout_t NONE = { 0, 0, "" }, L51 = { 6, 0x60f, "5.1" }, L71 = { 8,
 
 extern int fw_initialized, fw_pan, fw_setpan_calls, fw_replace_calls, fw_getdevid_calls, fw_setbusfx_calls;
 extern uint32_t fw_speaker_cfg, fw_replace_settings[4], fw_setbusfx_args[3];
+extern int fw_setbuscfg_calls;
+extern uint32_t fw_setbuscfg_buses[64], fw_setbuscfg_cfg, fw_setbusfx_log[256][3];
 extern uint64_t fw_replace_id;
 extern WCHAR fw_getdevid_endpoint[128];
 extern const unsigned char *fw_file_data;
+extern const wchar_t *fw_file_name;
 extern size_t fw_file_size;
 extern int fw_stream_fail, fw_open_calls, fw_open_lang_first, fw_streams_open, fw_unaligned_reads;
 extern int fw_lbw_calls, fw_lba_calls, fw_lbcopy_calls;
@@ -372,6 +385,7 @@ int main(int argc, char **argv)
         CHECK(wait_log(dir, "Wwise is mixing to: 7.1.", 3000), "Wwise's layout read back and logged as 7.1");
         Sleep(700);
         CHECK(!fw_replace_calls && !fw_setpan_calls, "output not rebuilt, panning left alone");
+        CHECK(!fw_setbuscfg_calls, "no bus routed without spatial sound");
         CHECK(!fw_setbusfx_calls && log_has(dir, "Compression: on."), "compression left on by default");
         CHECK(!fw_setoutvol_calls && log_has(dir, "Volume: 0.0 dB."), "volume left alone by default");
     } else if (!strcmp(mode, "nocomp")) {
@@ -418,6 +432,7 @@ int main(int argc, char **argv)
                 ((pfn_buscb)fw_buscb)(&obi);
             }
             ((pfn_buscb)fw_sfxcb)(&si);
+            Sleep(5);   /* the next frame */
         }
         const char *sum = "QuarryEssentialAudio_meter_summary.txt";
         CHECK(wait_file(dir, sum, "  138 readings", 8000), "every reading counted (positive count)");
@@ -426,6 +441,8 @@ int main(int argc, char **argv)
         CHECK(file_has(dir, sum, "mono (0x4101): 92 readings; loudest true peak +8.0 dBTP"), "objects kept apart by layout");
         CHECK(file_has(dir, sum, "loudest momentary loudness (widest layout) -15.2 LUFS"),
               "loudness from the widest layout only (19-reading mean around the +3 dB one)");
+        CHECK(file_has(dir, sum, "most in one frame: 3 readings; 4 channels outside the 7.1.4 mix"),
+              "frames told apart by the pause between them; stereo and mono objects' channels counted");
         CHECK(file_has(dir, sum, "  -6.0 dBFS  SFX [Master Audio Bus]"), "a bus named, with its parent, from the cookie");
         CHECK(file_has(dir, sum, "turn the game down by 9.0 dB"), "advice from the loudest reading (object +8.0 => 9.0 dB)");
         CHECK(file_has(dir, "QuarryEssentialAudio_meter.log", "OVER 0"), "per-second log marks the over");
@@ -517,6 +534,119 @@ int main(int argc, char **argv)
     } else if (!strcmp(mode, "spatial")) {
         CHECK(log_has(dir, "Spatial sound NOT enabled: this game version is not the one this mod knows."),
               "refused to patch an exe whose bytes do not match");
+        {
+            /* A made-up Init bank holding the game's two master effect
+             * items byte for byte (from Init.bnk) and one other item. */
+            static const char *items[2] = { "3e2c1c9e03006c00160000000000a0c100004040cdcccc3dcdcccc3d00000000010100000000000000",
+                                             "998bfe5603006e0016000000000080bf000048420ad7233c0ad7233d00000000010100000000000000" };
+            static unsigned char init[256];
+            size_t n = 0;
+            uint32_t v;
+            memcpy(init, "BKHD", 4); v = 8; memcpy(init + 4, &v, 4); v = 140; memcpy(init + 8, &v, 4);
+            v = ak_hash("Init"); memcpy(init + 12, &v, 4);
+            n = 16;
+            memcpy(init + n, "HIRC", 4); v = 4 + 3 * 46; memcpy(init + n + 4, &v, 4); v = 3; memcpy(init + n + 8, &v, 4);
+            size_t h = n + 12;
+            for (int k = 0; k < 2; k++) {
+                init[h] = 0x10; v = 41; memcpy(init + h + 1, &v, 4);
+                for (int j = 0; j < 41; j++) { unsigned x; sscanf(items[k] + 2 * j, "%2x", &x); init[h + 5 + j] = (unsigned char)x; }
+                h += 46;
+            }
+            init[h] = 0x08; v = 41; memcpy(init + h + 1, &v, 4); memset(init + h + 5, 0x22, 41); h += 46;
+            memcpy(init + h, "PLAT", 4); v = 0; memcpy(init + h + 4, &v, 4); h += 8;
+            n = h;
+            static unsigned char bad[256];
+            memcpy(bad, init, n);
+            bad[16 + 12 + 5 + 14] ^= 1;   /* the master compressor's threshold, changed */
+            fw_file_name = L"Init.bnk";
+            fw_file_data = bad; fw_file_size = n;
+            uint32_t id = 0;
+            HMODULE me = GetModuleHandleA(NULL);
+            int (*lbw)(const wchar_t *, uint32_t *) = (void *)GetProcAddress(me, "?LoadBank@SoundEngine@AK@@YA?AW4AKRESULT@@PEB_WAEAI@Z");
+            int r = lbw(L"Init", &id);
+            CHECK(r == 1 && id == ak_hash("Init") && fw_lbw_calls == 1 && !fw_lbcopy_calls &&
+                  log_has(dir, "Per-bus compressor and limiter settings NOT added: the master's compressor or limiter is not "
+                               "the one this mod knows. The buses get the master's own settings."),
+                  "an Init bank that differs: the game's own load, logged");
+            fw_file_data = init;
+            r = lbw(L"Init", &id);
+            const unsigned char *o = fw_lbcopy_data;
+            uint32_t cnt = 0, hsz = 0;
+            if (o) { memcpy(&hsz, o + 20, 4); memcpy(&cnt, o + 24, 4); }
+            CHECK(r == 1 && id == ak_hash("Init") && fw_lbw_calls == 1 && fw_lbcopy_calls == 1 && fw_lbcopy_size == n + 4 * 46 &&
+                  cnt == 7 && hsz == 4 + 7 * 46 && !memcmp(o, init, 20) && !memcmp(o + 28, init + 28, 3 * 46) &&
+                  !memcmp(o + fw_lbcopy_size - 8, "PLAT", 4) &&
+                  log_has(dir, "Added the per-bus compressor and limiter settings to the game's Init bank."),
+                  "Init: loaded with four items appended to HIRC, everything else as it was (%u items)", cnt);
+            static const struct { uint32_t id; int src; float thr; } want[4] = {
+                { 3071696801u, 0, -26.0f }, { 3250491175u, 1, -7.0f }, { 3088474387u, 0, -19.0f }, { 3098377134u, 1, 0.0f } };
+            int good = 0;
+            for (int k = 0; o && k < 4; k++) {
+                const unsigned char *it = o + 16 + 12 + 3 * 46 + k * 46, *sv = init + 16 + 12 + want[k].src * 46;
+                uint32_t iid; float thr;
+                memcpy(&iid, it + 5, 4); memcpy(&thr, it + 5 + 12, 4);
+                good += it[0] == 0x10 && iid == want[k].id && thr == want[k].thr && !memcmp(it + 1, sv + 1, 4) &&
+                        !memcmp(it + 9, sv + 9, 8) && !memcmp(it + 21, sv + 21, 25);
+            }
+            CHECK(good == 4, "each new item: the master's effect with a new id and only the threshold changed (%d of 4)", good);
+            char real[MAX_PATH];
+            if (GetEnvironmentVariableA("QSA_INIT_BNK", real, MAX_PATH)) {
+                static unsigned char bank[1 << 20];
+                FILE *bf = fopen(real, "rb");
+                size_t rn = bf ? fread(bank, 1, sizeof bank, bf) : 0;
+                if (bf) fclose(bf);
+                fw_file_data = bank; fw_file_size = rn;
+                int copies = fw_lbcopy_calls;
+                r = lbw(L"Init", &id);
+                CHECK(r == 1 && id == ak_hash("Init") && fw_lbcopy_calls == copies + 1 && fw_lbcopy_size == rn + 4 * 46,
+                      "the game's own Init.bnk: changed copy loaded (%u -> %u bytes)", (unsigned)rn, fw_lbcopy_size);
+                FILE *pf = fopen("build\\init_patched.bnk", "wb");
+                if (pf && fw_lbcopy_data) fwrite(fw_lbcopy_data, 1, fw_lbcopy_size, pf);
+                if (pf) fclose(pf);
+            } else {
+                printf("  NOT EXERCISED: the game's own Init bank (set QSA_INIT_BNK to an extracted Init.bnk)\n");
+            }
+            fw_file_name = L"Speech.bnk";
+            fw_file_data = NULL;
+        }
+        fw_speaker_cfg = 0x63f108;   /* 7.1 first: the spatial stream comes later */
+        fw_initialized = 1;
+        CHECK(wait_log(dir, "Wwise is mixing to: 7.1.", 3000), "7.1 read back");
+        Sleep(700);
+        CHECK(!fw_setbuscfg_calls, "nothing routed while Wwise mixes 7.1 (%d calls)", fw_setbuscfg_calls);
+        fw_speaker_cfg = 0x2d63f10c;
+        CHECK(wait_log(dir, "Asked Wwise to mix 16 of 16 buses into the main 7.1.4 mix; footsteps and cloth stay audio objects.",
+                       3000) && fw_setbuscfg_calls == 16 && fw_setbuscfg_cfg == 0xe00,
+              "7.1.4: 16 buses set to the main mix (%d calls, layout 0x%x)", fw_setbuscfg_calls, fw_setbuscfg_cfg);
+        static const uint32_t path[] = { 3803692087u, 393239870u, 3767380366u, 377824011u, 1557941045u, 247557814u };
+        BOOL on_path = FALSE, voices = FALSE, ambience = FALSE;
+        for (int i = 0; i < 16; i++) {
+            for (int j = 0; j < 6; j++) on_path |= fw_setbuscfg_buses[i] == path[j];
+            voices |= fw_setbuscfg_buses[i] == 2139031715u;
+            ambience |= fw_setbuscfg_buses[i] == 85412153u;
+        }
+        CHECK(!on_path && voices && ambience, "the voice group and ambience folded; the footstep bus and its path left alone");
+        CHECK(log_has(dir, "Each of them gets the master's compressor and limiter, with thresholds moved by the gain after "
+                           "the bus (32 effects set)."), "effects logged");
+        int comp = 0, lim = 0, other = 0;
+        for (int i = 0; i < 32 && i < fw_setbusfx_calls; i++) {
+            uint32_t bus = fw_setbusfx_log[i][0], slot = fw_setbusfx_log[i][1], fx = fw_setbusfx_log[i][2];
+            BOOL folded = FALSE;
+            for (int j = 0; j < 16; j++) folded |= bus == fw_setbuscfg_buses[j];
+            BOOL plus6 = bus == 3139267541u || bus == 376462274u || bus == 923701239u || bus == 1191308718u,
+                 minus1 = bus == 2139031715u;
+            uint32_t wc = plus6 ? 3071696801u : minus1 ? 3088474387u : 2652646462u,
+                     wl = plus6 ? 3250491175u : minus1 ? 3098377134u : 1459522457u;
+            if (folded && slot == 2 && fx == wc) comp++;
+            else if (folded && slot == 3 && fx == wl) lim++;
+            else other++;
+        }
+        CHECK(fw_setbusfx_calls >= 32 && comp == 16 && lim == 16 && !other,
+              "each folded bus: compressor in slot 2, limiter in slot 3, the moved ones on the +6 dB and -1 dB buses "
+              "(%d, %d, %d other)", comp, lim, other);
+        Sleep(2600);
+        CHECK(fw_setbuscfg_calls >= 32 && fw_setbuscfg_calls % 16 == 0, "sent again while Wwise settles (%d calls)",
+              fw_setbuscfg_calls);
     } else if (!strcmp(mode, "device")) {
         printf("  (chosen device: %s)\n", other_name);
         char want[300];
@@ -558,8 +688,8 @@ int main(int argc, char **argv)
                   "the default is the game's own dialogue: loaded as the game does, nothing read");
         } else {
             CHECK(log_has(dir, "Dialogue: positional.") &&
-                  log_has(dir, "Dialogue: spread 30% close, 5% from 3 m; 6 dB quieter per doubling of distance from 2 m, "
-                               "at most 12 dB; muffling from 2 m, 35 at 20 m."),
+                  log_has(dir, "Dialogue: spread 0% close, 0% from 3 m; 2 dB quieter per doubling of distance from 1 m, "
+                               "at most 14 dB; muffling from 2 m, 0 at 20 m."),
                   "setting read; the defaults reported");
             fw_file_data = synth; fw_file_size = synth_n;
             int r = lbw(L"Speech", &id);

@@ -46,7 +46,8 @@
  * the dialogue bank, no attenuation matches its fingerprint (a different
  * version of the game), the rebuilt bank fails its structural check, or Wwise
  * refuses it -- and the game's own LoadBank runs, untouched, and the log says
- * why. With Dialogue=game nothing is hooked at all. */
+ * why. With Dialogue=game the hook is there only for mixfx.c (spatial sound
+ * planned), and passes the dialogue bank through untouched. */
 
 #include "MinHook.h"
 #include <math.h>
@@ -102,16 +103,20 @@ static void read_dialogue(char *raw, size_t n)
     g_dlg.positional = !_wcsicmp(v, L"positional");
     if (!g_dlg.positional && _wcsicmp(v, L"game"))
         qlog("Unknown Dialogue value; using game. Choices: game, positional.");
-    g_dlg.spread_near = dlg_float(path, L"DialogueSpreadNear", 30, 0, 100);
-    g_dlg.spread_far = dlg_float(path, L"DialogueSpreadFar", 5, 0, 100);
+    /* The defaults are modelled on the in-game dialogue of Until Dawn (2024),
+     * read from its sound banks: a point source (no spread curve), flat to
+     * 1 m, -10 dB at 30 m and -13.7 dB at 100 m, no low-pass. Here: 2 dB per
+     * doubling from 1 m, at most 14 dB, to 100 m. */
+    g_dlg.spread_near = dlg_float(path, L"DialogueSpreadNear", 0, 0, 100);
+    g_dlg.spread_far = dlg_float(path, L"DialogueSpreadFar", 0, 0, 100);
     g_dlg.spread_far_at = dlg_float(path, L"DialogueSpreadFarAt", 3, 0, 1000);
-    g_dlg.falloff_start = dlg_float(path, L"DialogueFalloffStart", 2, 0.01f, 1000);
-    g_dlg.falloff_per_doubling = dlg_float(path, L"DialogueFalloffPerDoubling", 6, 0, 48);
-    g_dlg.falloff_max = dlg_float(path, L"DialogueFalloffMax", 12, 0, 96);
+    g_dlg.falloff_start = dlg_float(path, L"DialogueFalloffStart", 1, 0.01f, 1000);
+    g_dlg.falloff_per_doubling = dlg_float(path, L"DialogueFalloffPerDoubling", 2, 0, 48);
+    g_dlg.falloff_max = dlg_float(path, L"DialogueFalloffMax", 14, 0, 96);
     g_dlg.muffle_start = dlg_float(path, L"DialogueMuffleStart", 2, 0.01f, 1000);
     g_dlg.muffle_full_at = dlg_float(path, L"DialogueMuffleFullAt", 20, 0.01f, 1000);
-    g_dlg.muffle_max = dlg_float(path, L"DialogueMuffleMax", 35, 0, 100);
-    g_dlg.max_distance = dlg_float(path, L"DialogueMaxDistance", 20, 0.1f, 1000);
+    g_dlg.muffle_max = dlg_float(path, L"DialogueMuffleMax", 0, 0, 100);
+    g_dlg.max_distance = dlg_float(path, L"DialogueMaxDistance", 100, 0.1f, 1000);
     if (g_dlg.muffle_full_at <= g_dlg.muffle_start) {
         qlog("DialogueMuffleFullAt must be further than DialogueMuffleStart; using 2 and 20.");
         g_dlg.muffle_start = 2;
@@ -423,7 +428,7 @@ static pfn_lb_a o_lb_a;
  * game. FALSE: the caller runs the game's own LoadBank. */
 static BOOL dlg_try_load(const char *name, uint32_t *out_id, int *ret)
 {
-    if (_stricmp(name, "Speech") && _stricmp(name, "Speech.bnk")) return FALSE;
+    if (!g_dlg.positional || (_stricmp(name, "Speech") && _stricmp(name, "Speech.bnk"))) return FALSE;
     char why[128] = "";
     size_t n = 0, pn = 0;
     BYTE *bank = dlg_read_bank(L"Speech.bnk", &n, why, sizeof why), *patched = NULL;
@@ -456,6 +461,8 @@ static BOOL dlg_try_load(const char *name, uint32_t *out_id, int *ret)
     return TRUE;
 }
 
+static BOOL mix_try_load(const char *name, uint32_t *out_id, int *ret);   /* mixfx.c */
+
 static int d_lb_w(const wchar_t *name, uint32_t *out)
 {
     char a[64];
@@ -463,25 +470,26 @@ static int d_lb_w(const wchar_t *name, uint32_t *out)
     for (; name && name[i] && i < sizeof a - 1; i++) a[i] = (char)(name[i] < 128 ? name[i] : '?');
     a[i] = 0;
     int r;
-    if (dlg_try_load(a, out, &r)) return r;
+    if (dlg_try_load(a, out, &r) || mix_try_load(a, out, &r)) return r;
     return o_lb_w(name, out);
 }
 
 static int d_lb_a(const char *name, uint32_t *out)
 {
     int r;
-    if (name && dlg_try_load(name, out, &r)) return r;
+    if (name && (dlg_try_load(name, out, &r) || mix_try_load(name, out, &r))) return r;
     return o_lb_a(name, out);
 }
 
 static int g_dlg_state;   /* 0 off, 1 hooked, -1 could not hook */
 
-/* Called first thing on the worker thread, before the game loads any bank. */
-static void dialogue_setup(void)
+/* Called first thing on the worker thread, before the game loads any bank.
+ * want_init: spatial sound may be chosen, so mixfx.c needs the hook too. */
+static void dialogue_setup(BOOL want_init)
 {
     char raw[32];
     read_dialogue(raw, sizeof raw);
-    if (!g_dlg.positional) return;
+    if (!g_dlg.positional && !want_init) return;
     void *w = (void *)GetProcAddress(g_game, "?LoadBank@SoundEngine@AK@@YA?AW4AKRESULT@@PEB_WAEAI@Z");
     void *a = (void *)GetProcAddress(g_game, "?LoadBank@SoundEngine@AK@@YA?AW4AKRESULT@@PEBDAEAI@Z");
     MH_STATUS st = MH_Initialize();
@@ -494,9 +502,11 @@ static void dialogue_setup(void)
 /* One log line, after the version line. */
 static void dialogue_report(void)
 {
-    if (g_dlg_state < 0)
+    if (g_dlg_state < 0 && g_dlg.positional)
         qlog("Dialogue: could not attach to the game's sound engine; the game's own dialogue is used.");
-    else if (g_dlg_state > 0)
+    else if (g_dlg_state < 0)
+        qlog("Could not attach to the game's sound engine; with spatial sound the buses get the master's own settings.");
+    else if (g_dlg_state > 0 && g_dlg.positional)
         qlog("Dialogue: spread %g%% close, %g%% from %g m; %g dB quieter per doubling of distance from %g m, "
              "at most %g dB; muffling from %g m, %g at %g m.", g_dlg.spread_near, g_dlg.spread_far, g_dlg.spread_far_at,
              g_dlg.falloff_per_doubling, g_dlg.falloff_start, g_dlg.falloff_max, g_dlg.muffle_start, g_dlg.muffle_max,

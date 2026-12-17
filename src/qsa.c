@@ -26,7 +26,7 @@
  *
  * Dialogue=positional rewrites the distance settings of the game's dialogue
  * as it loads, so each voice comes from its character relative to the
- * camera and gets quieter and muffled with distance (dialogue.c).
+ * camera and gets quieter with distance (dialogue.c).
  */
 #define COBJMACROS
 #include <initguid.h>
@@ -431,6 +431,60 @@ typedef int (*pfn_setbusfx)(uint32_t, uint32_t, uint32_t);
 #define MASTER_COMPRESSOR_SLOT 0u
 #define AKCFG_MONO 0x00004101u   /* 1 ch, standard, front centre */
 
+/* SetBusConfig(bus id, AkChannelConfig by value): read off the game's export,
+ * the id in ecx and the layout in edx; it queues the change for Wwise's audio
+ * thread and always answers 1. */
+typedef int (*pfn_setbuscfg)(uint32_t, uint32_t);
+#define AKCFG_MAIN_MIX 0x00000E00u   /* "same as the device's main mix" (type 0xE) */
+/* With spatial sound every bus of the game inherits the master bus's audio
+ * objects, so each sound becomes its own object, and the 3-channel voice
+ * group goes out as one object past the compressor and limiter. Here the
+ * player's footsteps and cloth (bus 247557814, all one-shots) stay objects:
+ * every other bus that branches off the path from the master bus to it is
+ * set to the main mix (from Init.bnk; none is an aux bus). 2139031715 is the
+ * top of the voice group, monsters included. The reference was Until Dawn
+ * (2024, Wwise 2023.1), which keeps objects for the player's body sounds and
+ * close-up inspection sounds and sends everything else to the main mix; this
+ * game has no buses for the latter two kinds. */
+static const uint32_t k_main_mix_buses[] = {
+    95577933u, 997699181u, 2139031715u, 3991942870u,          /* off Master Audio Bus */
+    2624623231u, 2810922033u,                                 /* off SFX (393239870) */
+    915214414u, 4096679249u,                                  /* off 3767380366 */
+    85412153u, 1673542965u, 2566767142u, 3104856687u, 3139267541u, /* off 377824011 */
+    376462274u, 923701239u, 1191308718u,                      /* under 247557814 */
+};
+#define N_MAIN_MIX_BUSES (sizeof k_main_mix_buses / sizeof k_main_mix_buses[0])
+/* Measured in the game (2026-12-16): each of those buses then reaches the
+ * master as a 7.1.4 stream of its own, mixed only at the audio device, and
+ * leaves the master at exactly the level it came in: the master's compressor
+ * and limiter no longer act (a +5.5 dBFS scene effect came out at +5.5).
+ * Until Dawn limits on its audio device (Mastering Suite), which this game
+ * does not contain. So the master's own Compressor and Peak Limiter
+ * sharesets (Init.bnk) go onto each of those buses, in slots 2 and 3, free on
+ * all of them (none uses more than slot 0): after the bus's own effect, in
+ * the master's order. */
+#define MASTER_COMPRESSOR_FX 2652646462u
+#define MASTER_LIMITER_FX    1459522457u
+#define FOLD_COMPRESSOR_SLOT 2u
+#define FOLD_LIMITER_SLOT    3u
+/* The same, with thresholds moved by the gain after the bus (mixfx.c adds
+ * them to Init.bnk; the ids are FNV-1 hashes of their names, free in the
+ * game's banks). */
+#define FOLD_COMP_PLUS6  3071696801u   /* "QEA_Compressor_Minus26" */
+#define FOLD_LIM_PLUS6   3250491175u   /* "QEA_Limiter_Minus7" */
+#define FOLD_COMP_MINUS1 3088474387u   /* "QEA_Compressor_Minus19" */
+#define FOLD_LIM_MINUS1  3098377134u   /* "QEA_Limiter_Zero" */
+static volatile LONG g_mix_ok;
+/* Gain after the bus, from Init.bnk: +6 dB, -1 dB or none. */
+static int fold_gain(uint32_t bus)
+{
+    switch (bus) {
+    case 3139267541u: case 376462274u: case 923701239u: case 1191308718u: return 6;
+    case 2139031715u: return -1;
+    default: return 0;
+    }
+}
+
 /* ---- level meter and Limiter=off ([Measure]) ---- */
 #include "meter.c"
 
@@ -450,8 +504,13 @@ static void cfg_name(uint32_t v, char *out, size_t n)
  * chosen, rebuild its main output (id 0) once with ReplaceOutput; set
  * headphone panning. wwise_dev = Wwise's id for the chosen device, 0 for the
  * Windows default. */
-static void wwise_followup(BOOL headphone_pan, BOOL mono, uint32_t wwise_dev, BOOL no_compression, double vol_db)
+static void wwise_followup(BOOL headphone_pan, BOOL mono, uint32_t wwise_dev, BOOL no_compression, double vol_db,
+                           BOOL spatial)
 {
+    pfn_setbuscfg setbuscfg = (pfn_setbuscfg)(void *)GetProcAddress(g_game,
+        "?SetBusConfig@SoundEngine@AK@@YA?AW4AKRESULT@@IUAkChannelConfig@@@Z");
+    BOOL route = FALSE;
+    int route_at = -1;
     pfn_setoutvol setoutvol = (pfn_setoutvol)(void *)GetProcAddress(g_game,
         "?SetOutputVolume@SoundEngine@AK@@YA?AW4AKRESULT@@_KM@Z");
     pfn_getoutid getoutid = (pfn_getoutid)(void *)GetProcAddress(g_game, "?GetOutputID@SoundEngine@AK@@YA_KII@Z");
@@ -547,6 +606,38 @@ static void wwise_followup(BOOL headphone_pan, BOOL mono, uint32_t wwise_dev, BO
                 qlog(r == 1 ? "Asked Wwise to remove the master limiter (for measuring only)."
                             : "Wwise refused to remove the master limiter (result %d).", r);
         }
+        /* Spatial routing: once Wwise mixes 7.1.4 or objects with spatial
+         * sound wanted, every bus off the footstep path goes to the main mix.
+         * Repeated every 2 s for the first minute, like the compressor slot:
+         * nothing can be read back, and setting it again changes nothing. */
+        if (spatial && route_at < 0 && ((cfg & 0xff) == 12 || ((cfg >> 8) & 0xf) == 3)) {
+            route_at = i;
+            route = setbuscfg != NULL && setbusfx != NULL;
+            if (!route)
+                qlog("Could not find Wwise's SetBusConfig or SetBusEffect in the game; every sound stays an audio object.");
+        }
+        if (route && (i - route_at) % 4 == 0) {
+            int ok = 0, fx = 0;
+            BOOL own = g_mix_ok;
+            for (size_t b = 0; b < N_MAIN_MIX_BUSES; b++) {
+                uint32_t bus = k_main_mix_buses[b];
+                int g = own ? fold_gain(bus) : 0;
+                uint32_t comp = g > 0 ? FOLD_COMP_PLUS6 : g < 0 ? FOLD_COMP_MINUS1 : MASTER_COMPRESSOR_FX;
+                uint32_t lim = g > 0 ? FOLD_LIM_PLUS6 : g < 0 ? FOLD_LIM_MINUS1 : MASTER_LIMITER_FX;
+                ok += setbuscfg(bus, AKCFG_MAIN_MIX) == 1;
+                if (!no_compression) fx += setbusfx(bus, FOLD_COMPRESSOR_SLOT, comp) == 1;
+                if (!limiter_off) fx += setbusfx(bus, FOLD_LIMITER_SLOT, lim) == 1;
+            }
+            if (i == route_at) {
+                qlog("Asked Wwise to mix %d of %d buses into the main 7.1.4 mix; footsteps and cloth stay audio objects.",
+                     ok, (int)N_MAIN_MIX_BUSES);
+                qlog("Each of them gets the master's %s, %s (%d effects set).",
+                     no_compression && limiter_off ? "nothing" : no_compression ? "limiter" : limiter_off ? "compressor"
+                     : "compressor and limiter",
+                     own ? "with thresholds moved by the gain after the bus" : "at the master's own thresholds", fx);
+            }
+            if (i - route_at >= 120) route = FALSE;
+        }
         if (meter_pending && (i - ready_at) % 4 == 0) meter_pending = !meter_try_register();
         /* Volume=: turn the whole output down inside Wwise, before Windows'
          * spatial renderer, which adds about 9 dB at the loudest moment
@@ -561,12 +652,15 @@ static void wwise_followup(BOOL headphone_pan, BOOL mono, uint32_t wwise_dev, BO
                             : "Wwise refused the volume (%.1f dB, output %llu, result %d).",
                      -vol_db, (unsigned long long)id, r);
         }
-        if (i - ready_at >= (no_compression || limiter_off || meter_pending || vol_on ? 120 : 40)) break;
+        if (i - ready_at >= (no_compression || limiter_off || meter_pending || vol_on || route ? 120 : 40)) break;
     }
 }
 
 /* ---- positional dialogue ---- */
 #include "dialogue.c"
+
+/* ---- per-bus compressor and limiter settings ---- */
+#include "mixfx.c"
 
 /* ---- startup ---- */
 static volatile LONG g_setup_done;
@@ -636,13 +730,13 @@ typedef uint32_t (*pfn_getdevid)(IMMDevice *);   /* AK::GetDeviceID(IMMDevice*) 
 
 static void worker_body(void)
 {
-    /* First: the game loads its sound banks seconds later, and the dialogue
+    /* First: the game loads its sound banks seconds later, and the bank
      * hook must be in place before it does. */
-    dialogue_setup();
     plan_t p = { FALSE, 0, 0, FALSE, FALSE, "unchanged" };
     char raw[32], devu[512];
     layout_t layout;
     request_t req = read_request(raw, sizeof raw, &layout);
+    dialogue_setup(req == REQ_AUTO || req == REQ_SPATIAL || req == REQ_HEADPHONES);
     WCHAR want[256];
     read_device(want, 256);
     WideCharToMultiByte(CP_UTF8, 0, want, -1, devu, sizeof devu, NULL, NULL);
@@ -722,6 +816,7 @@ static void worker_body(void)
          maxdyn ? "on" : "off");
 
     p = qsa_decide(req, layout, maxdyn > 0, mix_ch, hw_ch);
+    InterlockedExchange(&g_mix_want, p.open_gate ? 1 : -1);   /* mixfx.c waits for this */
     /* Any layout the mod makes up (7.1, 5.1, quad, stereo) is used only if
      * Windows accepts it on this device -- Wwise asks the same question, and
      * a refused format could leave the game silent. Windows' own mix format
@@ -766,6 +861,7 @@ static void worker_body(void)
     }
 
 out:
+    InterlockedCompareExchange(&g_mix_want, -1, 0);
     if (ps) IPropertyStore_Release(ps);
     if (sac) ISpatialAudioClient_Release(sac);
     if (ac) IAudioClient_Release(ac);
@@ -773,7 +869,7 @@ out:
     if (en) IMMDeviceEnumerator_Release(en);
     InterlockedExchange(&g_setup_done, 1);
     if (dev) {
-        wwise_followup(p.headphone_pan, p.mono, wwise_dev, no_compression, vol_db);
+        wwise_followup(p.headphone_pan, p.mono, wwise_dev, no_compression, vol_db, p.open_gate);
         IMMDevice_Release(dev);
     }
 }
