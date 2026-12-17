@@ -25,18 +25,17 @@ What the game does on its own:
 
 With this mod:
 
+- **With spatial sound switched on in Windows,** the game sends a 7.1.4 mix
+  (the usual seven speakers plus four overhead), with your character's
+  footsteps and clothing as individually positioned sounds, so Atmos, Sonic
+  or DTS can place sounds around you, including behind and above you. This is
+  the main reason to use the mod, for headphones and home theaters alike.
+  **Turn the game down with `Volume=` when you do**: see [Loudness with
+  spatial sound](#loudness-with-spatial-sound).
 - **When Windows mixes your device wider than its hardware** (for example 7.1
-  with Atmos or Sonic on a stereo device), the game can output that surround
-  layout and pan sounds into it, so Atmos or Sonic can place sounds beside and
-  behind you instead of only between left and right. With headphones and
-  spatial sound, this is the main reason to use the mod. **Turn the game down
-  with `Volume=` when you do**: see [Loudness with spatial
-  sound](#loudness-with-spatial-sound).
-- **With spatial sound switched on in Windows,** the game can also send a
-  7.1.4 mix (the usual seven speakers plus four overhead) and individually
-  positioned sounds. This is **experimental**: the game was not mixed for it,
-  and most positioned sounds then skip the game's own compressor and limiter,
-  so loud scenes come out much louder than designed.
+  with HeSuVi on a stereo device), the game can output that surround layout
+  and pan sounds into it, so sounds are placed beside and behind you instead
+  of only between left and right.
 - **On plain stereo headphones or speakers,** nothing changes unless you ask
   for headphone panning or mono.
 
@@ -74,34 +73,28 @@ There are five settings.
 - `auto` (the default) — 3D spatial sound if Windows spatial sound is switched
   on for the device; otherwise the channel layout Windows mixes the device at,
   when that is wider than what the device reports as its hardware; otherwise
-  the game's own output. Because `auto` picks 3D spatial sound whenever
-  spatial sound is on, **with Atmos or Sonic we recommend `Output=7.1`
-  instead** (see `spatial` below).
+  the game's own output. **Recommended**: with Atmos, Sonic or DTS switched
+  on, this gives you 3D spatial sound.
 - `7.1`, `5.1` or `quad` — that speaker layout. `5.1` means front left and
   right, centre, LFE and two side speakers, as most receivers use. With Atmos
   or Sonic on, `7.1` gives you Atmos or Sonic rendering a 7.1 channel mix:
-  everything goes through the game's compressor and limiter as designed, and
-  sounds are placed around you, including behind, but not above.
-  **Recommended for headphones with Atmos or Sonic**, together with `Volume=`.
-- `spatial` — **experimental.** 3D spatial sound: a 7.1.4 mix plus
-  individually positioned sounds, with height. This covers every Windows
+  sounds are placed around you, including behind, but not above, and the
+  whole mix goes through the game's own compressor and limiter.
+- `spatial` — 3D spatial sound: a 7.1.4 mix plus individually positioned
+  sounds, with height. This covers every Windows
   spatial format — Dolby Atmos for Headphones, Dolby Atmos for home theater,
   Windows Sonic, DTS — because Windows, not the game, turns the sound into
   what your headphones or receiver needs. Falls back to what `auto` would
   choose if spatial sound is off. Only your character's footsteps and
   clothing are placed as separate sounds; everything else,
-  voices included, goes into the 7.1.4 mix. Measured drawbacks, before this
-  routing: positioned sounds in
-  stereo and 3-channel layouts skip the game's compressor and limiter (Dolby
-  documents that positioned sounds bypass the master's processing), so the
-  loudest scene comes out about 9 dB hotter; only mono positioned sounds are
-  compressed, which changes the balance in loud scenes; and Dolby Atmos for
-  Headphones gives at most 16 sounds their own placement (Windows Sonic 15),
-  taken in the order they start, with the rest panned like a 7.1.4 mix.
+  voices included, goes into the 7.1.4 mix. Each part of that mix gets its
+  own copy of the game's compressor and limiter. The game compresses its
+  whole mix at once, so in loud scenes the balance between sounds is a
+  little different from the game's own: a loud sound no longer pushes down
+  the ambience and music around it.
 - `stereo` — stereo, even on a surround device.
-- `headphones` — 3D spatial sound if it is switched on (experimental, as
-  `spatial`); otherwise stereo with
-  the game's sound engine set to headphone panning.
+- `headphones` — 3D spatial sound if it is switched on; otherwise stereo
+  with the game's sound engine set to headphone panning.
 - `mono` — the game mixes everything to one channel, played on both sides, so
   no sound is lost to one ear. Unlike Windows' own Mono audio setting, it
   affects only the game, not other programs.
@@ -127,10 +120,9 @@ moment reaches about +8 dB over full scale, so with `off` **turn the game down
 with `Volume=`** (below) and turn your speakers or headphones up to match.
 Otherwise the loudest moments distort.
 
-With 3D spatial sound, most positioned sounds (those in stereo and 3-channel
-layouts) do not pass through the master compressor or limiter even with
-`Compression=on`; the compressor still acts on mono ones, and the limiter on
-none. `off` makes all sounds behave the same way.
+With 3D spatial sound, each part of the mix has its own copy of the
+compressor and limiter (see `spatial` above). `off` removes the compressors;
+the limiters stay.
 
 `Volume=` turns the whole game down inside its sound engine, in dB: `0` (the
 default) leaves it as it is, and it cannot turn the game up. It is needed with
@@ -191,15 +183,21 @@ clean, not about the game being too loud in general. Measured with
 | `stereo` | Windows Sonic | +2.2 dB | `Volume=-3.2` | `Volume=-3.2` |
 | `7.1` | Dolby Atmos for Headphones (Game mode) | held at 0 dB by Dolby's limiter (the mix is about 8 dB over) | `Volume=-6` | `Volume=-8.4` |
 | `7.1` | Windows Sonic | +9.9 dB, unlimited | `Volume=-10.9` | `Volume=-10.9` |
-| `spatial` (experimental) | Dolby Atmos for Headphones | held at 0 dB | about `Volume=-10.5` (estimated) | about `Volume=-10.5` |
+| `spatial` | Dolby Atmos for Headphones | not measured yet | start at `Volume=-6` | at least `Volume=-8.4` |
+| `spatial` | Windows Sonic | not measured yet | start at `Volume=-10.9` | at least `Volume=-10.9` |
 
 With `Volume=-6`, Dolby Atmos for Headphones sees that scene only about 1.4 dB
 over full scale, on a couple of dozen samples within one second, and its
 limiter catches them; the rest of the game stays 2.4 dB louder than at −8.4.
 Windows Sonic has nothing to catch such peaks, so its values leave no overs.
 
+With `spatial`, the parts of the mix are limited one by one and then added
+together, so they can peak higher than the single 7.1 mix but never lower:
+start at the 7.1 value, and turn the game down further if the loudest
+moments distort.
+
 With `Compression=off` add more: `stereo` with no renderer needs
-`Volume=-9.2`, and `spatial` through Atmos needs `Volume=-18.5`.
+`Volume=-9.2`. The other layouts have not been measured with `off`.
 
 - **The 7.1 layout is louder through a renderer than stereo,** by about 6 dB
   on average and 8 dB at the peaks with Sonic, most likely because the
@@ -227,16 +225,17 @@ You do not need Dolby Atmos to hear the game in 3D on ordinary headphones.
 
 - **Windows Sonic for Headphones** is free and built into Windows 10 and 11.
   Switch it on for your headphones (Settings, System, Sound, your device,
-  Spatial sound) and set `Output=7.1` and `Volume=-10.9`. The game then sends
-  Windows a 7.1 mix and Sonic renders it for headphones. Sonic has no limiter,
-  so do not skip the volume cut.
+  Spatial sound), leave `Output=auto` and set `Volume=-10.9`. The game then
+  sends Windows its 3D spatial sound and Sonic renders it for headphones.
+  Sonic has no limiter, so do not skip the volume cut.
 - **If you prefer a different sound**, HeSuVi (a free add-on for Equalizer APO)
   turns a 7.1 channel mix into headphone sound with a choice of dozens of
   virtualisations. Set it up following HeSuVi's own guide, so that Windows
   mixes your device at 7.1, and leave Windows spatial sound off. With
   `Output=auto` the mod then gives the game that 7.1 layout; `Output=7.1` does
   the same explicitly. This uses channels rather than positioned sounds, so
-  it is less precise than Sonic or Atmos, but lets you pick the rendering.
+  it has no height and is less precise than Sonic or Atmos, but lets you
+  pick the rendering.
 
 ## Checking that it works
 
@@ -269,8 +268,8 @@ happens in memory while the game runs.
   default output device or its spatial sound setting, restart the game.
 - With Atmos or Sonic, the loudest scenes overload unless you set `Volume=`;
   see [Loudness with spatial sound](#loudness-with-spatial-sound).
-- `Output=spatial` (and `auto` with spatial sound on) is experimental: most
-  positioned sounds skip the game's compressor and limiter.
+- With 3D spatial sound, the `Volume=` values are a starting point taken
+  from 7.1; they have not been measured with spatial sound yet.
 - A game update may change the code the spatial switch depends on. The mod
   checks the exact bytes first; if they differ, it leaves the game alone,
   says so in the log, and surround still works.
