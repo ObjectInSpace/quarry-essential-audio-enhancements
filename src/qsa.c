@@ -41,7 +41,7 @@
 #include <string.h>
 #include <math.h>
 
-#define QSA_VERSION "1.2.0"
+#define QSA_VERSION "1.3.0"
 
 static HMODULE g_self, g_game;
 static WCHAR g_dir[MAX_PATH];
