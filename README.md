@@ -183,18 +183,20 @@ clean, not about the game being too loud in general. Measured with
 | `stereo` | Windows Sonic | +2.2 dB | `Volume=-3.2` | `Volume=-3.2` |
 | `7.1` | Dolby Atmos for Headphones (Game mode) | held at 0 dB by Dolby's limiter (the mix is about 8 dB over) | `Volume=-6` | `Volume=-8.4` |
 | `7.1` | Windows Sonic | +9.9 dB, unlimited | `Volume=-10.9` | `Volume=-10.9` |
-| `spatial` | Dolby Atmos for Headphones | not measured yet | start at `Volume=-6` | at least `Volume=-8.4` |
-| `spatial` | Windows Sonic | not measured yet | start at `Volume=-10.9` | at least `Volume=-10.9` |
 
 With `Volume=-6`, Dolby Atmos for Headphones sees that scene only about 1.4 dB
 over full scale, on a couple of dozen samples within one second, and its
 limiter catches them; the rest of the game stays 2.4 dB louder than at −8.4.
 Windows Sonic has nothing to catch such peaks, so its values leave no overs.
 
-With `spatial`, the parts of the mix are limited one by one and then added
-together, so they can peak higher than the single 7.1 mix but never lower:
-start at the 7.1 value, and turn the game down further if the loudest
-moments distort.
+With 3D spatial sound (`auto` with spatial sound on, or `spatial`), no
+`Volume=` value is recommended yet: it has not been measured. Each part of
+the game's mix is limited on its own and the parts are added together after
+the game's limiters, so the loudest moments may go over full scale and clip.
+Dolby Atmos for Headphones has a limiter at the end that catches such peaks.
+Windows Sonic has none (measured with `7.1`: peaks went through unlimited),
+so with Sonic the risk of distortion is greater. If loud moments distort,
+turn the game down with `Volume=`.
 
 With `Compression=off` add more: `stereo` with no renderer needs
 `Volume=-9.2`. The other layouts have not been measured with `off`.
@@ -225,9 +227,10 @@ You do not need Dolby Atmos to hear the game in 3D on ordinary headphones.
 
 - **Windows Sonic for Headphones** is free and built into Windows 10 and 11.
   Switch it on for your headphones (Settings, System, Sound, your device,
-  Spatial sound), leave `Output=auto` and set `Volume=-10.9`. The game then
-  sends Windows its 3D spatial sound and Sonic renders it for headphones.
-  Sonic has no limiter, so do not skip the volume cut.
+  Spatial sound) and leave `Output=auto`. The game then sends Windows its
+  3D spatial sound and Sonic renders it for headphones. Sonic has no
+  limiter, so if loud moments distort, turn the game down with `Volume=`
+  (see [Loudness with spatial sound](#loudness-with-spatial-sound)).
 - **If you prefer a different sound**, HeSuVi (a free add-on for Equalizer APO)
   turns a 7.1 channel mix into headphone sound with a choice of dozens of
   virtualisations. Set it up following HeSuVi's own guide, so that Windows
@@ -268,8 +271,10 @@ happens in memory while the game runs.
   default output device or its spatial sound setting, restart the game.
 - With Atmos or Sonic, the loudest scenes overload unless you set `Volume=`;
   see [Loudness with spatial sound](#loudness-with-spatial-sound).
-- With 3D spatial sound, the `Volume=` values are a starting point taken
-  from 7.1; they have not been measured with spatial sound yet.
+- With 3D spatial sound, how loud the game gets after Windows' processing
+  has not been measured yet, so no `Volume=` value is recommended for it.
+  The loudest moments may clip, more likely with Windows Sonic, which has
+  no limiter.
 - A game update may change the code the spatial switch depends on. The mod
   checks the exact bytes first; if they differ, it leaves the game alone,
   says so in the log, and surround still works.
