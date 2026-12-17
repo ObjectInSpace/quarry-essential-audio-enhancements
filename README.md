@@ -30,8 +30,8 @@ With this mod:
   footsteps and clothing as individually positioned sounds, so Atmos, Sonic
   or DTS can place sounds around you, including behind and above you. This is
   the main reason to use the mod, for headphones and home theaters alike.
-  **Turn the game down with `Volume=` when you do**: see [Loudness with
-  spatial sound](#loudness-with-spatial-sound).
+  The loudest moments may clip: see [Loudness with spatial
+  sound](#loudness-with-spatial-sound).
 - **When Windows mixes your device wider than its hardware** (for example 7.1
   with HeSuVi on a stereo device), the game can output that surround layout
   and pan sounds into it, so sounds are placed beside and behind you instead
@@ -126,8 +126,8 @@ the limiters stay.
 
 `Volume=` turns the whole game down inside its sound engine, in dB: `0` (the
 default) leaves it as it is, and it cannot turn the game up. It is needed with
-Atmos or Sonic, and with `Compression=off`; the values to use are in
-[Loudness with spatial sound](#loudness-with-spatial-sound). It acts before
+Atmos or Sonic in `7.1` or `stereo`, and with `Compression=off`; the measured
+values are in [Loudness with spatial sound](#loudness-with-spatial-sound). It acts before
 Windows' spatial processing, which is where most of the extra level comes
 from.
 
@@ -269,8 +269,9 @@ happens in memory while the game runs.
 
 - The mod reads the audio device when the game starts. If you change your
   default output device or its spatial sound setting, restart the game.
-- With Atmos or Sonic, the loudest scenes overload unless you set `Volume=`;
-  see [Loudness with spatial sound](#loudness-with-spatial-sound).
+- With Atmos or Sonic in `7.1` or `stereo`, the loudest scenes overload
+  unless you set `Volume=`; see [Loudness with spatial
+  sound](#loudness-with-spatial-sound).
 - With 3D spatial sound, how loud the game gets after Windows' processing
   has not been measured yet, so no `Volume=` value is recommended for it.
   The loudest moments may clip, more likely with Windows Sonic, which has
