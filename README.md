@@ -160,7 +160,7 @@ a moment before it switches.
   is, so a distant voice also sounds more reverberant. Phone calls and other
   voices the game does not place in the scene are not changed.
 
-With `positional`, ten more settings shape the sound; the file explains each
+With `positional`, seven more settings shape the sound; the file explains each
 one, and distances are in metres:
 
 - `DialogueSpreadNear`, `DialogueSpreadFar`, `DialogueSpreadFarAt` — how wide
@@ -169,12 +169,7 @@ one, and distances are in metres:
 - `DialogueFalloffStart`, `DialogueFalloffPerDoubling`, `DialogueFalloffMax` —
   volume: no change within 1 metre, then 2 dB quieter each time the distance
   doubles (about 10 dB quieter at 30 metres), never more than 14 dB quieter.
-- `DialogueMuffleStart`, `DialogueMuffleFullAt`, `DialogueMuffleMax` —
-  muffling, from 0 (none) to 100 (most): none by default. Set
-  `DialogueMuffleMax` to have voices muffled from `DialogueMuffleStart`
-  (2 metres), rising to that amount at `DialogueMuffleFullAt` (20 metres).
-  The game's own muffled voices use 35.
-- `DialogueMaxDistance` — where all three stop changing: 100 metres. The
+- `DialogueMaxDistance` — where both stop changing: 100 metres. The
   game's own settings stop at 20.
 
 ## Loudness with spatial sound
@@ -386,9 +381,9 @@ For modders and the curious.
   itself. The mod hooks that one call (with MinHook), reads the same file
   through Wwise's own file reader, so it gets exactly what the game would
   load, and changes the 32 attenuations used by positioned voices: for each,
-  it adds a volume curve, a spread curve and a low-pass (muffling) curve
-  and points the attenuation at them, keeping every original curve and the
-  reverb sends as they were. It then loads that copy with Wwise's
+  it adds a volume curve and a spread curve and points the attenuation at
+  them, keeping every original curve, the reverb sends and the game's own
+  muffling as they were. It then loads that copy with Wwise's
   `LoadBankMemoryCopy`. Nothing on disk changes. Each attenuation is
   matched to a fingerprint first, and anything unexpected falls back to the
   game's own load. With `Dialogue=game` the dialogue bank is passed through

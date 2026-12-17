@@ -11,12 +11,11 @@ the same algorithm.
   2. HIRC holds the same items in the same order; every item not in
      src/dialogue_table.h is byte for byte the original
   3. each changed attenuation keeps its header, its original curves and its
-     RTPC tail; slots 1, 2, 4 and 6 are unchanged; slots 0, 5 and 3 point at
-     three new curves
+     RTPC tail; slots 1, 2, 3, 4 and 6 are unchanged (3 is the game's own
+     low-pass); slots 0 and 5 point at two new curves
   4. those curves, evaluated where Wwise would evaluate them, behave as the
      defaults say: volume 0 dB to 1 m, then 2 dB per doubling (-2 dB at 2 m,
-     -6 dB at 8 m, -13.3 dB at 100 m), never rising; spread 0% everywhere;
-     no muffling anywhere
+     -6 dB at 8 m, -13.3 dB at 100 m), never rising; spread 0% everywhere
   5. the new volume curves are stored on the SAME scale as the game's own
      dB curves. A dB-scaled curve holds dB / 20 (log10 of the amplitude):
      the game's own end at values like -0.6019 (-12.04 dB). This check was
@@ -108,19 +107,17 @@ for ob, nb in pairs:
     octu, ocs, otail = curves(ob)
     nctu, ncs, ntail = curves(nb)
     k = len(ocs)
-    ok = (nb[:6] == ob[:6] and len(ncs) == k + 3 and [c[2] for c in ncs[:k]] == [c[2] for c in ocs] and
-          ntail == otail and nctu[0] == k and nctu[5] == k + 1 and nctu[3] == k + 2 and
-          [nctu[i] for i in (1, 2, 4, 6)] == [octu[i] for i in (1, 2, 4, 6)])
+    ok = (nb[:6] == ob[:6] and len(ncs) == k + 2 and [c[2] for c in ncs[:k]] == [c[2] for c in ocs] and
+          ntail == otail and nctu[0] == k and nctu[5] == k + 1 and
+          [nctu[i] for i in (1, 2, 3, 4, 6)] == [octu[i] for i in (1, 2, 3, 4, 6)])
     if not ok: bad_struct.append(aid); continue
-    vol, spr, muf = ncs[nctu[0]], ncs[nctu[5]], ncs[nctu[3]]
+    vol, spr = ncs[nctu[0]], ncs[nctu[5]]
     v = lambda m: 20 * at(vol[1], m * 100)   # stored as dB / 20
     s = lambda m: at(spr[1], m * 100)
-    f = lambda m: at(muf[1], m * 100)
-    good = (vol[0] == 2 and spr[0] == 0 and muf[0] == 0 and
+    good = (vol[0] == 2 and spr[0] == 0 and
             abs(v(0)) < 0.01 and abs(v(1)) < 0.01 and abs(v(2) + 2) < 0.2 and abs(v(8) + 6) < 0.2 and
             abs(v(100) + 13.29) < 0.05 and all(v(a) >= v(b) for a, b in zip(range(0, 100), range(1, 101))) and
-            all(abs(s(m)) < 0.01 for m in (0, 1, 3, 20, 100)) and
-            all(abs(f(m)) < 0.01 for m in (0, 2, 6.32, 20, 100)))
+            all(abs(s(m)) < 0.01 for m in (0, 1, 3, 20, 100)))
     if not good: bad_curve.append(aid)
 check(not bad_struct, f"header, original curves, RTPC tail and other slots kept; new slots point at new curves {bad_struct or ''}")
 check(not bad_curve, f"the new curves behave as the defaults say {bad_curve or ''}")

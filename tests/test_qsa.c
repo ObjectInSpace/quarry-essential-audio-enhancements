@@ -689,7 +689,7 @@ int main(int argc, char **argv)
         } else {
             CHECK(log_has(dir, "Dialogue: positional.") &&
                   log_has(dir, "Dialogue: spread 0% close, 0% from 3 m; 2 dB quieter per doubling of distance from 1 m, "
-                               "at most 14 dB; muffling from 2 m, 0 at 20 m."),
+                               "at most 14 dB."),
                   "setting read; the defaults reported");
             fw_file_data = synth; fw_file_size = synth_n;
             int r = lbw(L"Speech", &id);

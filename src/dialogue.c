@@ -11,15 +11,16 @@
  *
  * WHAT THIS CHANGES. In the dialogue bank (Speech.bnk), each of the 32
  * attenuations used by a positioned voice -- listed with a fingerprint in
- * dialogue_table.h -- gets three curves APPENDED and three slots pointed at
+ * dialogue_table.h -- gets two curves APPENDED and two slots pointed at
  * them; the original curves stay in the item:
  *   slot 0  volume    flat to DialogueFalloffStart, then DialogueFalloffPerDoubling
  *                     dB each time the distance doubles, at most DialogueFalloffMax
  *   slot 5  spread    DialogueSpreadNear % at 0 m, DialogueSpreadFar % from DialogueSpreadFarAt
- *   slot 3  low-pass  none to DialogueMuffleStart, rising with the log of the
- *                     distance to DialogueMuffleMax at DialogueMuffleFullAt
  * Slots 1 and 2 (the reverb sends) keep the original curve: the reverb is as
  * the game has it, so a distant voice is also relatively more reverberant.
+ * Slot 3 (low-pass) keeps it too: an attenuation id is shared beyond this bank
+ * (the first bank loaded defines it, and scene banks carry the same ids for
+ * monster voices and other sounds), so the game's own filtering stays.
  * The four attenuations used only by unpositioned voices (phone calls and the
  * like) and eight unused ones are left alone. Settings are in metres; the
  * game's unit is the centimetre.
@@ -39,8 +40,7 @@
  * of the amplitude: the game's own end at values like -0.6019 (-12.04 dB).
  * The first version wrote plain dB, so -6 dB at 4 m became -120 dB and every
  * voice beyond 2 m went silent until the next camera cut (heard in game,
- * 2026-10-01). Spread and low-pass curves are stored as they read: the game's
- * own low-pass curves run 0 to 35.
+ * 2026-10-01). Spread curves are stored as they read.
  *
  * SAFETY. Anything unexpected -- the file will not open or read, it is not
  * the dialogue bank, no attenuation matches its fingerprint (a different
@@ -58,7 +58,6 @@ typedef struct {
     BOOL positional;
     float spread_near, spread_far, spread_far_at;
     float falloff_start, falloff_per_doubling, falloff_max;
-    float muffle_start, muffle_full_at, muffle_max;
     float max_distance;
 } dlg_cfg_t;
 
@@ -113,20 +112,12 @@ static void read_dialogue(char *raw, size_t n)
     g_dlg.falloff_start = dlg_float(path, L"DialogueFalloffStart", 1, 0.01f, 1000);
     g_dlg.falloff_per_doubling = dlg_float(path, L"DialogueFalloffPerDoubling", 2, 0, 48);
     g_dlg.falloff_max = dlg_float(path, L"DialogueFalloffMax", 14, 0, 96);
-    g_dlg.muffle_start = dlg_float(path, L"DialogueMuffleStart", 2, 0.01f, 1000);
-    g_dlg.muffle_full_at = dlg_float(path, L"DialogueMuffleFullAt", 20, 0.01f, 1000);
-    g_dlg.muffle_max = dlg_float(path, L"DialogueMuffleMax", 0, 0, 100);
     g_dlg.max_distance = dlg_float(path, L"DialogueMaxDistance", 100, 0.1f, 1000);
-    if (g_dlg.muffle_full_at <= g_dlg.muffle_start) {
-        qlog("DialogueMuffleFullAt must be further than DialogueMuffleStart; using 2 and 20.");
-        g_dlg.muffle_start = 2;
-        g_dlg.muffle_full_at = 20;
-    }
 }
 
-/* ---- the three curves ----
+/* ---- the two curves ----
  * Points are (distance in cm, value). Wwise interpolates linearly between
- * points, so the log-shaped curves get a point every half-doubling. */
+ * points, so the log-shaped volume curve gets a point every half-doubling. */
 typedef struct { float x, y; } dlg_pt;
 #define DLG_MAX_PTS 48
 
@@ -165,20 +156,6 @@ static int dlg_spread_curve(const dlg_cfg_t *c, dlg_pt *p)
         return dlg_add(p, n, max, c->spread_near + (c->spread_far - c->spread_near) * max / at);
     n = dlg_add(p, n, at, c->spread_far);
     return dlg_add(p, n, max, c->spread_far);
-}
-
-static int dlg_muffle_curve(const dlg_cfg_t *c, dlg_pt *p)
-{
-    float max = c->max_distance * 100, s = c->muffle_start * 100, f = c->muffle_full_at * 100;
-    int n = dlg_add(p, 0, 0, 0);
-    if (s >= max || c->muffle_max <= 0) return dlg_add(p, n, max, 0);
-    n = dlg_add(p, n, s, 0);
-    float span = log2f(f / s);
-    for (float d = s * 1.41421356f; d < max && d < f; d *= 1.41421356f)
-        n = dlg_add(p, n, d, c->muffle_max * log2f(d / s) / span);
-    if (f < max) n = dlg_add(p, n, f, c->muffle_max);
-    float last = f <= max ? c->muffle_max : c->muffle_max * log2f(max / s) / span;
-    return dlg_add(p, n, max, last);
 }
 
 /* ---- the rebuild ---- */
@@ -223,7 +200,7 @@ static const dp_att_t *dlg_find(uint32_t id)
 
 /* One attenuation's body -> the patched body. FALSE leaves it alone. */
 static BOOL dlg_patch_att(const BYTE *body, uint32_t size, dlg_buf *out, const dlg_pt *vol, int nv,
-                          const dlg_pt *spr, int ns, const dlg_pt *muf, int nm)
+                          const dlg_pt *spr, int ns)
 {
     if (size < 14 || body[5] != 0) return FALSE;   /* cone on: not a shape this knows */
     signed char ctu[7];
@@ -241,14 +218,12 @@ static BOOL dlg_patch_att(const BYTE *body, uint32_t size, dlg_buf *out, const d
     size_t curves_end = o;
     ctu[0] = (signed char)ncurves;
     ctu[5] = (signed char)(ncurves + 1);
-    ctu[3] = (signed char)(ncurves + 2);
     dlg_put(out, body, 6);                        /* id, height spread, cone (off) */
     dlg_put(out, ctu, 7);
-    dlg_u8(out, (BYTE)(ncurves + 3));
+    dlg_u8(out, (BYTE)(ncurves + 2));
     dlg_put(out, body + 14, curves_end - 14);     /* every original curve */
     dlg_curve(out, 2 /* dB */, vol, nv);
     dlg_curve(out, 0, spr, ns);
-    dlg_curve(out, 0, muf, nm);
     dlg_put(out, body + curves_end, size - curves_end);   /* RTPCs and the rest, as they were */
     return !out->bad;
 }
@@ -290,9 +265,9 @@ static LONG g_dlg_patched, g_dlg_skipped, g_dlg_missing;
 /* The whole bank -> a patched copy (VirtualAlloc'd), or FALSE with a reason. */
 static BOOL dlg_rebuild(const BYTE *in, size_t n, BYTE **out, size_t *out_n, char *why, size_t whyn)
 {
-    dlg_pt vol[DLG_MAX_PTS], spr[DLG_MAX_PTS], muf[DLG_MAX_PTS];
-    int nv = dlg_volume_curve(&g_dlg, vol), ns = dlg_spread_curve(&g_dlg, spr), nm = dlg_muffle_curve(&g_dlg, muf);
-    size_t per = 3 * (3 + 12 * (size_t)DLG_MAX_PTS);
+    dlg_pt vol[DLG_MAX_PTS], spr[DLG_MAX_PTS];
+    int nv = dlg_volume_curve(&g_dlg, vol), ns = dlg_spread_curve(&g_dlg, spr);
+    size_t per = 2 * (3 + 12 * (size_t)DLG_MAX_PTS);
     dlg_buf b = { NULL, 0, n + per * (sizeof k_dp_atts / sizeof k_dp_atts[0]) + 64, FALSE };
     b.p = VirtualAlloc(NULL, b.cap, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!b.p) { snprintf(why, whyn, "out of memory"); return FALSE; }
@@ -326,7 +301,7 @@ static BOOL dlg_rebuild(const BYTE *in, size_t n, BYTE **out, size_t *out_n, cha
                     size_t item = b.n;
                     dlg_u8(&b, type);
                     dlg_u32(&b, 0);
-                    if (dlg_patch_att(body, isz, &b, vol, nv, spr, ns, muf, nm)) {
+                    if (dlg_patch_att(body, isz, &b, vol, nv, spr, ns)) {
                         uint32_t nsz = (uint32_t)(b.n - item - 5);
                         if (!b.bad) memcpy(b.p + item + 1, &nsz, 4);
                         done = TRUE;
@@ -508,7 +483,6 @@ static void dialogue_report(void)
         qlog("Could not attach to the game's sound engine; with spatial sound the buses get the master's own settings.");
     else if (g_dlg_state > 0 && g_dlg.positional)
         qlog("Dialogue: spread %g%% close, %g%% from %g m; %g dB quieter per doubling of distance from %g m, "
-             "at most %g dB; muffling from %g m, %g at %g m.", g_dlg.spread_near, g_dlg.spread_far, g_dlg.spread_far_at,
-             g_dlg.falloff_per_doubling, g_dlg.falloff_start, g_dlg.falloff_max, g_dlg.muffle_start, g_dlg.muffle_max,
-             g_dlg.muffle_full_at);
+             "at most %g dB.", g_dlg.spread_near, g_dlg.spread_far, g_dlg.spread_far_at,
+             g_dlg.falloff_per_doubling, g_dlg.falloff_start, g_dlg.falloff_max);
 }
